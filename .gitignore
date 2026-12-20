@@ -1,0 +1,10 @@
+.DS_Store
+Thumbs.db
+*.db
+*.db-wal
+*.db-shm
+*.log
+__pycache__/
+*.pyc
+relay.exe
+relay

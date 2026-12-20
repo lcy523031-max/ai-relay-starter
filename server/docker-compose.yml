@@ -1,0 +1,35 @@
+services:
+  relay-hub:
+    build: ./app
+    container_name: relay-hub
+    restart: unless-stopped
+    environment:
+      - RELAY_DATA_DIR=/data
+      - RELAY_SSH_SYNC_FILE=/ssh-sync/device_keys.pub
+      - RELAY_LOCK_STALE_SECONDS=14400
+    volumes:
+      - /opt/relay/data:/data
+      - /opt/relay/ssh-sync:/ssh-sync
+      - /opt/relay/downloads:/app/downloads:ro
+    networks:
+      - relay-net
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: relay-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /opt/relay/Caddyfile:/etc/caddy/Caddyfile:ro
+      - /opt/relay/caddy/data:/data
+      - /opt/relay/caddy/config:/config
+    networks:
+      - relay-net
+    depends_on:
+      - relay-hub
+
+networks:
+  relay-net:
+    driver: bridge

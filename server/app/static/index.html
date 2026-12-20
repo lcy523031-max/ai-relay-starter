@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AI Relay Hub · 跨设备 AI 接力日志中心</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel2: #1f2630;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+    --green: #3fb950;
+    --yellow: #d29922;
+    --red: #f85149;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg); color: var(--text); line-height: 1.5;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 22px; border-bottom: 1px solid var(--border); background: var(--panel);
+    position: sticky; top: 0; z-index: 10;
+  }
+  header h1 { margin: 0; font-size: 18px; display: flex; align-items: center; gap: 10px; }
+  .pill { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+  .pill.active { border-color: var(--green); color: var(--green); }
+  .pill.paused { border-color: var(--yellow); color: var(--yellow); }
+  .pill.done { border-color: var(--accent); color: var(--accent); }
+  .pill.locked { border-color: var(--yellow); color: var(--yellow); background: rgba(210,153,34,0.12); }
+  main { max-width: 1200px; margin: 20px auto; padding: 0 18px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px; margin-bottom: 16px;
+  }
+  .grid { display: grid; grid-template-columns: 320px 1fr; gap: 18px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  input, textarea, select {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 8px 10px; font-size: 14px; font-family: inherit;
+  }
+  textarea { min-height: 90px; resize: vertical; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+  button {
+    background: var(--accent); color: #0d1117; border: none; border-radius: 6px;
+    padding: 8px 14px; font-weight: 600; font-size: 13px; cursor: pointer;
+  }
+  button.secondary { background: var(--panel2); color: var(--text); border: 1px solid var(--border); }
+  button.danger { background: var(--red); color: #fff; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .proj-item {
+    padding: 12px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 10px; cursor: pointer;
+    background: var(--bg); transition: border-color .15s;
+  }
+  .proj-item:hover, .proj-item.selected { border-color: var(--accent); }
+  .proj-title { font-weight: 600; font-size: 15px; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .state-box {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 14px;
+    white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px;
+  }
+  .journal-entry {
+    border-left: 3px solid var(--accent); padding: 8px 12px; margin-bottom: 12px;
+    background: var(--bg); border-radius: 0 8px 8px 0;
+  }
+  .journal-meta { font-size: 12px; color: var(--muted); margin-bottom: 6px; display: flex; gap: 10px; flex-wrap: wrap; }
+  .toast {
+    position: fixed; bottom: 20px; right: 20px; background: var(--panel2); border: 1px solid var(--accent);
+    color: var(--text); padding: 10px 16px; border-radius: 8px; display: none; z-index: 99;
+  }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>⚡ AI Relay Hub <span id="whoamiBadge" class="pill">未登录</span></h1>
+  <div class="row">
+    <button class="secondary hidden" id="btnRefresh">刷新</button>
+    <button class="secondary hidden" id="btnLogout">退出登录</button>
+  </div>
+</header>
+
+<main>
+  <!-- Login Panel -->
+  <div id="loginView" class="card" style="max-width: 520px; margin: 40px auto;">
+    <h2 style="margin-top:0">连接到你的 Relay 日志中心</h2>
+    <p class="muted">所有日志都在你的浏览器本地使用 AES-256-GCM 加解密，服务器永远看不到明文。推荐使用 <code>relay token create --role log_only</code> 生成的专用令牌（给 Muse / DeepSeek / 浏览器使用，碰不到 GitHub 和 SSH）。</p>
+    <label>设备令牌 (Device Token, rly_...)</label>
+    <input id="inpToken" type="password" placeholder="rly_..." autocomplete="off" />
+    <label>日志密钥 (Log Key, Base64)</label>
+    <input id="inpLogKey" type="password" placeholder="Base64 32-byte key" autocomplete="off" />
+    <label>快捷导入（可选：粘贴 <code>relay token create</code> 输出的 <code>relay-access://...</code> 字符串）</label>
+    <input id="inpBundle" type="password" placeholder="relay-access://..." autocomplete="off" />
+    <div style="margin: 12px 0;">
+      <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+        <input id="chkRemember" type="checkbox" style="width:auto;" /> 记住在此浏览器本地（仅在信任设备上勾选）
+      </label>
+    </div>
+    <div class="row">
+      <button id="btnLogin">登录并解密</button>
+    </div>
+    <p id="loginErr" style="color:var(--red);font-size:13px;"></p>
+  </div>
+
+  <!-- App View -->
+  <div id="appView" class="grid hidden">
+    <div>
+      <div class="card">
+        <div class="row" style="justify-content:space-between; margin-bottom:12px;">
+          <strong>项目列表</strong>
+          <button class="secondary" id="btnToggleNew">+ 新建</button>
+        </div>
+        <div id="newProjBox" class="hidden" style="margin-bottom:14px; padding-bottom:14px; border-bottom:1px solid var(--border);">
+          <label>项目代号 (slug, 小写字母/数字/短横线)</label>
+          <input id="newSlug" placeholder="my-app" />
+          <label>项目标题</label>
+          <input id="newTitle" placeholder="我的应用" />
+          <label>GitHub 私有仓库地址（可选）</label>
+          <input id="newRepo" placeholder="https://github.com/user/my-app" />
+          <div class="row" style="margin-top:10px;">
+            <button id="btnCreateProj">创建项目</button>
+          </div>
+        </div>
+        <div id="projList"></div>
+      </div>
+    </div>
+
+    <div>
+      <div id="emptyDetail" class="card">
+        <p class="muted">在左侧选择一个项目，查看当前状态快照、工作流水，或一键复制「接管上下文」给 DeepSeek / Muse。</p>
+      </div>
+      <div id="detailView" class="hidden">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;">
+            <div>
+              <h2 id="detTitle" style="margin:0 0 4px;"></h2>
+              <div class="muted" id="detMeta"></div>
+            </div>
+            <div class="row">
+              <button id="btnCopyHandoff">📋 复制接管上下文（给 DeepSeek/Muse）</button>
+              <button class="secondary" id="btnClaim">认领锁</button>
+              <button class="secondary" id="btnRelease">释放锁</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+            <strong>📌 当前状态快照 (STATE)</strong>
+            <button class="secondary" id="btnToggleEditState">编辑状态</button>
+          </div>
+          <div id="stateDisplay" class="state-box">暂无状态快照</div>
+          <div id="stateEditor" class="hidden">
+            <label>状态</label>
+            <select id="editStatus">
+              <option value="active">active（进行中）</option>
+              <option value="paused">paused（暂停）</option>
+              <option value="done">done（已完成）</option>
+              <option value="archived">archived（归档）</option>
+            </select>
+            <label>目标 (Goal)</label>
+            <input id="stGoal" />
+            <label>已完成 (Done)</label>
+            <textarea id="stDone"></textarea>
+            <label>下一步具体怎么做 (Next Steps)</label>
+            <textarea id="stNext"></textarea>
+            <label>卡点 / 关键决策 / 注意事项 (Notes & Blockers)</label>
+            <textarea id="stNotes"></textarea>
+            <div class="row" style="margin-top:10px;">
+              <button id="btnSaveState">加密并保存状态</button>
+              <button class="secondary" id="btnCancelState">取消</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+            <strong>📝 写一条工作流水</strong>
+          </div>
+          <div class="row">
+            <div style="flex:1;min-width:160px;">
+              <label>AI 工具</label>
+              <input id="logAgent" placeholder="Muse / DeepSeek / Claude Code..." value="Web" />
+            </div>
+            <div style="flex:1;min-width:160px;">
+              <label>Git Commit / 分支（可选）</label>
+              <input id="logCommit" placeholder="abc1234" />
+            </div>
+          </div>
+          <label>干了什么 (What)</label>
+          <input id="logWhat" placeholder="完成了用户登录接口和单元测试" />
+          <label>怎么干的 (How)</label>
+          <textarea id="logHow" placeholder="使用 FastAPI + JWT，修改了 auth.py ..."></textarea>
+          <label>成果 / 输出 (Outcome)</label>
+          <input id="logOutcome" placeholder="测试全部通过，已推送到 main" />
+          <div class="row" style="margin-top:10px;">
+            <button id="btnAddLog">加密并提交日志</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <strong>🕒 工作流水 (JOURNAL)</strong>
+          <div id="journalList" style="margin-top:12px;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const state = {
+  token: "",
+  logKeyB64: "",
+  cryptoKey: null,
+  whoami: null,
+  projects: [],
+  currentSlug: null,
+  currentDetail: null,
+  currentDecryptedState: null,
+  currentDecryptedJournal: [],
+};
+
+const $ = (id) => document.getElementById(id);
+function toast(msg) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.style.display = "block";
+  setTimeout(() => (el.style.display = "none"), 2600);
+}
+
+function b64ToBytes(b64) {
+  const bin = atob(b64.trim());
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function bytesToB64(bytes) {
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+async function importLogKey(b64) {
+  const raw = b64ToBytes(b64);
+  if (raw.length !== 32) throw new Error("Log Key 长度必须是 32 字节（Base64）");
+  return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+
+async function encryptJSON(obj) {
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const plain = new TextEncoder().encode(JSON.stringify(obj));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, state.cryptoKey, plain));
+  return { ciphertext_b64: bytesToB64(ct), nonce_b64: bytesToB64(nonce) };
+}
+
+async function decryptJSON(ctB64, nonceB64) {
+  const ct = b64ToBytes(ctB64);
+  const nonce = b64ToBytes(nonceB64);
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: nonce }, state.cryptoKey, ct);
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    ...opts,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + state.token,
+      ...(opts.headers || {}),
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+  return data;
+}
+
+function parseBundle(raw) {
+  raw = raw.trim();
+  if (!raw.startsWith("relay-access://")) return null;
+  const payload = JSON.parse(atob(raw.slice("relay-access://".length)));
+  return payload;
+}
+
+async function tryLogin(token, logKeyB64, remember) {
+  $("loginErr").textContent = "";
+  try {
+    const key = await importLogKey(logKeyB64);
+    state.token = token.trim();
+    state.logKeyB64 = logKeyB64.trim();
+    state.cryptoKey = key;
+    state.whoami = await api("/api/v1/whoami");
+    if (remember) {
+      localStorage.setItem("relay_creds", JSON.stringify({ token: state.token, logKeyB64: state.logKeyB64 }));
+    } else {
+      sessionStorage.setItem("relay_creds", JSON.stringify({ token: state.token, logKeyB64: state.logKeyB64 }));
+    }
+    $("whoamiBadge").textContent = `${state.whoami.device_name} (${state.whoami.role})`;
+    $("loginView").classList.add("hidden");
+    $("appView").classList.remove("hidden");
+    $("btnRefresh").classList.remove("hidden");
+    $("btnLogout").classList.remove("hidden");
+    await loadProjects();
+  } catch (e) {
+    $("loginErr").textContent = "登录失败: " + e.message;
+  }
+}
+
+async function loadProjects() {
+  const data = await api("/api/v1/projects");
+  state.projects = data.projects || [];
+  const box = $("projList");
+  box.innerHTML = "";
+  if (!state.projects.length) {
+    box.innerHTML = '<p class="muted">还没有项目，点击右上角「+ 新建」创建一个。</p>';
+    return;
+  }
+  for (const p of state.projects) {
+    const div = document.createElement("div");
+    div.className = "proj-item" + (p.slug === state.currentSlug ? " selected" : "");
+    const lockHtml = p.lock ? `<span class="pill locked">🔒 ${escapeHtml(p.lock.device_name)}</span>` : "";
+    div.innerHTML = `
+      <div class="row" style="justify-content:space-between;">
+        <span class="proj-title">${escapeHtml(p.title)}</span>
+        <span class="pill ${p.status}">${p.status}</span>
+      </div>
+      <div class="muted" style="margin-top:4px;">${escapeHtml(p.slug)} · ${p.journal_count} 条日志 ${lockHtml}</div>
+      <div class="muted">更新于 ${p.updated_at}</div>
+    `;
+    div.onclick = () => selectProject(p.slug);
+    box.appendChild(div);
+  }
+  if (state.currentSlug) await selectProject(state.currentSlug, true);
+}
+
+async function selectProject(slug, silent) {
+  state.currentSlug = slug;
+  document.querySelectorAll(".proj-item").forEach((el) => el.classList.remove("selected"));
+  const data = await api(`/api/v1/projects/${encodeURIComponent(slug)}?limit=50`);
+  state.currentDetail = data.project;
+  $("emptyDetail").classList.add("hidden");
+  $("detailView").classList.remove("hidden");
+  $("detTitle").textContent = `${data.project.title} (${data.project.slug})`;
+  const lockText = data.project.lock
+    ? `🔒 正由 ${data.project.lock.device_name} (${data.project.lock.agent || "AI"}) 认领中`
+    : "🔓 当前空闲";
+  $("detMeta").innerHTML = `状态: <b>${data.project.status}</b> · ${lockText}` +
+    (data.project.repo_url ? ` · 仓库: <a style="color:var(--accent)" href="${escapeHtml(data.project.repo_url)}" target="_blank">${escapeHtml(data.project.repo_url)}</a>` : "");
+
+  // Decrypt state
+  if (data.project.state && data.project.state.ciphertext_b64) {
+    try {
+      const st = await decryptJSON(data.project.state.ciphertext_b64, data.project.state.nonce_b64);
+      state.currentDecryptedState = st;
+      $("stateDisplay").textContent =
+        `【目标】\n${st.goal || "-"}\n\n【已完成】\n${st.done || "-"}\n\n【下一步具体怎么做】\n${st.next_steps || "-"}\n\n【卡点 / 决策 / 注意事项】\n${st.notes || "-"}`;
+      $("stGoal").value = st.goal || "";
+      $("stDone").value = st.done || "";
+      $("stNext").value = st.next_steps || "";
+      $("stNotes").value = st.notes || "";
+      $("editStatus").value = data.project.status;
+    } catch (e) {
+      state.currentDecryptedState = null;
+      $("stateDisplay").textContent = "⚠️ 状态解密失败（Log Key 不匹配？）";
+    }
+  } else {
+    state.currentDecryptedState = { goal: "", done: "", next_steps: "", notes: "" };
+    $("stateDisplay").textContent = "暂无状态快照，点击右上角「编辑状态」填写。";
+    $("stGoal").value = ""; $("stDone").value = ""; $("stNext").value = ""; $("stNotes").value = "";
+    $("editStatus").value = data.project.status;
+  }
+
+  // Decrypt journal
+  const jbox = $("journalList");
+  jbox.innerHTML = "";
+  state.currentDecryptedJournal = [];
+  const entries = (data.journal || []).slice().reverse();
+  if (!entries.length) {
+    jbox.innerHTML = '<p class="muted">暂无工作流水。</p>';
+  }
+  for (const j of entries) {
+    let body = { what: "⚠️ 解密失败", how: "", outcome: "" };
+    try {
+      body = await decryptJSON(j.ciphertext_b64, j.nonce_b64);
+    } catch {}
+    state.currentDecryptedJournal.push({ meta: j, body });
+    const el = document.createElement("div");
+    el.className = "journal-entry";
+    el.innerHTML = `
+      <div class="journal-meta">
+        <span>🕒 ${j.created_at}</span>
+        <span>💻 ${escapeHtml(j.device_name)}</span>
+        <span>🤖 ${escapeHtml(j.agent || "-")}</span>
+        ${j.commit_sha ? `<span>🔀 ${escapeHtml(j.commit_sha)}</span>` : ""}
+      </div>
+      <div><b>干了什么：</b>${escapeHtml(body.what || "")}</div>
+      ${body.how ? `<div style="margin-top:4px;"><b>怎么干的：</b><span style="white-space:pre-wrap">${escapeHtml(body.how)}</span></div>` : ""}
+      ${body.outcome ? `<div style="margin-top:4px;"><b>成果：</b>${escapeHtml(body.outcome)}</div>` : ""}
+    `;
+    jbox.appendChild(el);
+  }
+  if (!silent) toast("已加载并解密 " + slug);
+}
+
+function escapeHtml(s) {
+  return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+$("inpBundle").addEventListener("input", () => {
+  try {
+    const b = parseBundle($("inpBundle").value);
+    if (b) {
+      $("inpToken").value = b.token || "";
+      $("inpLogKey").value = b.log_key || "";
+    }
+  } catch {}
+});
+
+$("btnLogin").onclick = () => tryLogin($("inpToken").value, $("inpLogKey").value, $("chkRemember").checked);
+$("btnRefresh").onclick = () => loadProjects();
+$("btnLogout").onclick = () => {
+  localStorage.removeItem("relay_creds");
+  sessionStorage.removeItem("relay_creds");
+  location.reload();
+};
+
+$("btnToggleNew").onclick = () => $("newProjBox").classList.toggle("hidden");
+$("btnCreateProj").onclick = async () => {
+  try {
+    const slug = $("newSlug").value.trim().toLowerCase();
+    const title = $("newTitle").value.trim() || slug;
+    const repo_url = $("newRepo").value.trim();
+    await api("/api/v1/projects", { method: "POST", body: JSON.stringify({ slug, title, repo_url }) });
+    $("newProjBox").classList.add("hidden");
+    $("newSlug").value = ""; $("newTitle").value = ""; $("newRepo").value = "";
+    state.currentSlug = slug;
+    await loadProjects();
+    toast("项目已创建");
+  } catch (e) { toast("失败: " + e.message); }
+};
+
+$("btnToggleEditState").onclick = () => $("stateEditor").classList.toggle("hidden");
+$("btnCancelState").onclick = () => $("stateEditor").classList.add("hidden");
+$("btnSaveState").onclick = async () => {
+  try {
+    const payload = {
+      goal: $("stGoal").value.trim(),
+      done: $("stDone").value.trim(),
+      next_steps: $("stNext").value.trim(),
+      notes: $("stNotes").value.trim(),
+    };
+    const enc = await encryptJSON(payload);
+    await api(`/api/v1/projects/${encodeURIComponent(state.currentSlug)}/state`, {
+      method: "PUT",
+      body: JSON.stringify({ ...enc, status: $("editStatus").value }),
+    });
+    $("stateEditor").classList.add("hidden");
+    await selectProject(state.currentSlug, true);
+    toast("状态快照已加密保存");
+  } catch (e) { toast("保存失败: " + e.message); }
+};
+
+$("btnAddLog").onclick = async () => {
+  try {
+    const what = $("logWhat").value.trim();
+    if (!what) return toast("请填写「干了什么」");
+    const enc = await encryptJSON({
+      what,
+      how: $("logHow").value.trim(),
+      outcome: $("logOutcome").value.trim(),
+    });
+    await api(`/api/v1/projects/${encodeURIComponent(state.currentSlug)}/journal`, {
+      method: "POST",
+      body: JSON.stringify({
+        ...enc,
+        agent: $("logAgent").value.trim() || "Web",
+        commit_sha: $("logCommit").value.trim(),
+      }),
+    });
+    $("logWhat").value = ""; $("logHow").value = ""; $("logOutcome").value = ""; $("logCommit").value = "";
+    await selectProject(state.currentSlug, true);
+    toast("日志已加密上传");
+  } catch (e) { toast("提交失败: " + e.message); }
+};
+
+$("btnClaim").onclick = async () => {
+  try {
+    await api(`/api/v1/projects/${encodeURIComponent(state.currentSlug)}/claim`, {
+      method: "POST",
+      body: JSON.stringify({ agent: $("logAgent").value.trim() || "Web", force: false }),
+    });
+    await loadProjects();
+    toast("已认领项目锁");
+  } catch (e) {
+    if (confirm(e.message + "\n\n是否强制接管锁？")) {
+      await api(`/api/v1/projects/${encodeURIComponent(state.currentSlug)}/claim`, {
+        method: "POST",
+        body: JSON.stringify({ agent: $("logAgent").value.trim() || "Web", force: true }),
+      });
+      await loadProjects();
+      toast("已强制接管项目锁");
+    }
+  }
+};
+
+$("btnRelease").onclick = async () => {
+  try {
+    await api(`/api/v1/projects/${encodeURIComponent(state.currentSlug)}/release?force=true`, { method: "POST" });
+    await loadProjects();
+    toast("已释放锁");
+  } catch (e) { toast("释放失败: " + e.message); }
+};
+
+$("btnCopyHandoff").onclick = async () => {
+  const p = state.currentDetail;
+  const st = state.currentDecryptedState || {};
+  const recent = state.currentDecryptedJournal.slice(0, 10).map((x) =>
+    `- [${x.meta.created_at}] (${x.meta.device_name} / ${x.meta.agent}${x.meta.commit_sha ? " / " + x.meta.commit_sha : ""}) 干了什么：${x.body.what}｜怎么干的：${x.body.how || "-"}｜成果：${x.body.outcome || "-"}`
+  ).join("\n");
+  const prompt = `# 项目接力上下文：${p.title} (${p.slug})
+GitHub 仓库：${p.repo_url || "未绑定"}（分支：${p.default_branch}）
+当前状态：${p.status}
+
+## 目标
+${st.goal || "-"}
+
+## 已完成
+${st.done || "-"}
+
+## 下一步具体怎么做
+${st.next_steps || "-"}
+
+## 卡点 / 关键决策 / 注意事项
+${st.notes || "-"}
+
+## 最近工作流水（按时间倒序）
+${recent || "暂无"}
+
+---
+请基于以上上下文直接接管并继续推进。完成后请输出：
+1) 干了什么；2) 怎么干的；3) 成果；4) 更新后的「下一步具体怎么做」，方便我写回 Relay 日志中心。`;
+  await navigator.clipboard.writeText(prompt);
+  toast("已复制完整接管上下文，可直接粘贴给 DeepSeek / Muse");
+};
+
+// Auto-login from URL fragment (#relay-access://...) or saved storage
+window.addEventListener("DOMContentLoaded", () => {
+  if (location.hash && location.hash.startsWith("#relay-access://")) {
+    const b = parseBundle(location.hash.slice(1));
+    history.replaceState(null, "", location.pathname);
+    if (b && b.token && b.log_key) return tryLogin(b.token, b.log_key, false);
+  }
+  const saved = sessionStorage.getItem("relay_creds") || localStorage.getItem("relay_creds");
+  if (saved) {
+    try {
+      const c = JSON.parse(saved);
+      if (c.token && c.logKeyB64) tryLogin(c.token, c.logKeyB64, !!localStorage.getItem("relay_creds"));
+    } catch {}
+  }
+});
+</script>
+</body>
+</html>
